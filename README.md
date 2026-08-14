@@ -139,7 +139,7 @@ rag-chat-backend/
 
 ```bash
 # Clone the repository
-git clone <repo-url>
+git clone https://github.com/SHUBHAM-NIRMAL18/rag-chat-backend.git
 cd rag-chat-backend
 
 # Create virtual environment
