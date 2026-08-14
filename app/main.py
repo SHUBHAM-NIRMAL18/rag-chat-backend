@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.logging import setup_logging, get_logger
 
+from app.api.v1.router import api_router
+
 setup_logging(debug=settings.DEBUG)
 logger = get_logger(__name__)
 
@@ -33,6 +35,12 @@ def create_application() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    application.include_router(api_router, prefix=settings.API_V1_STR)
+
+    @application.get("/health", tags=["System"])
+    async def root_health():
+        return {"status": "healthy", "project": settings.PROJECT_NAME}
 
     return application
 
