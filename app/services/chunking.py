@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import List
 from enum import Enum
+import re
 
 
 class ChunkStrategy(str, Enum):
@@ -59,3 +60,79 @@ class FixedSizeChunker(BaseChunker):
             start += step
 
         return chunks
+
+
+class SemanticStructuralChunker(BaseChunker):
+    def __init__(self, max_chunk_size: int = 600, min_chunk_size: int = 100):
+        self.max_chunk_size = max_chunk_size
+        self.min_chunk_size = min_chunk_size
+        self.sentence_regex = re.compile(r"(?<=[.!?])\s+|\n{2,}")
+
+    def chunk(self, text: str) -> List[TextChunk]:
+        cleaned_text = text.strip()
+        if not cleaned_text:
+            return []
+
+        raw_segments = self.sentence_regex.split(cleaned_text)
+        sentences = [s.strip() for s in raw_segments if s.strip()]
+
+        if not sentences:
+            return []
+
+        chunks: List[TextChunk] = []
+        current_chunk: List[str] = []
+        current_length = 0
+        index = 0
+
+        for sentence in sentences:
+            sentence_len = len(sentence)
+
+            if sentence_len > self.max_chunk_size:
+                if current_chunk:
+                    chunk_text = " ".join(current_chunk).strip()
+                    chunks.append(TextChunk(index=index, text=chunk_text, char_count=len(chunk_text)))
+                    index += 1
+                    current_chunk = []
+                    current_length = 0
+
+                words = sentence.split()
+                sub_chunk: List[str] = []
+                sub_len = 0
+                for word in words:
+                    if sub_len + len(word) + 1 > self.max_chunk_size and sub_chunk:
+                        sub_text = " ".join(sub_chunk).strip()
+                        chunks.append(TextChunk(index=index, text=sub_text, char_count=len(sub_text)))
+                        index += 1
+                        sub_chunk = []
+                        sub_len = 0
+                    sub_chunk.append(word)
+                    sub_len += len(word) + 1
+                if sub_chunk:
+                    sub_text = " ".join(sub_chunk).strip()
+                    chunks.append(TextChunk(index=index, text=sub_text, char_count=len(sub_text)))
+                    index += 1
+                continue
+
+            if current_length + sentence_len + 1 > self.max_chunk_size and current_chunk:
+                chunk_text = " ".join(current_chunk).strip()
+                chunks.append(TextChunk(index=index, text=chunk_text, char_count=len(chunk_text)))
+                index += 1
+                current_chunk = [sentence]
+                current_length = sentence_len
+            else:
+                current_chunk.append(sentence)
+                current_length += sentence_len + 1
+
+        if current_chunk:
+            chunk_text = " ".join(current_chunk).strip()
+            chunks.append(TextChunk(index=index, text=chunk_text, char_count=len(chunk_text)))
+
+        return chunks
+
+
+def get_chunker(strategy: ChunkStrategy, chunk_size: int = 500, chunk_overlap: int = 50) -> BaseChunker:
+    if strategy == ChunkStrategy.FIXED:
+        return FixedSizeChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    elif strategy == ChunkStrategy.SEMANTIC:
+        return SemanticStructuralChunker(max_chunk_size=chunk_size)
+    raise ValueError(f"Unknown chunk strategy: {strategy}")
