@@ -1,7 +1,10 @@
 from typing import List, Dict, Any, Optional
+import uuid
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
+from app.models.booking import Booking
 from app.services.llm import GeminiLLMService, llm_service
-from app.schemas.booking import BookingSlots, BookingExtractionResult
+from app.schemas.booking import BookingSlots, BookingExtractionResult, BookingStatus
 
 logger = get_logger(__name__)
 
@@ -73,6 +76,27 @@ Extract interview booking intent and slots in JSON:"""
             missing_fields=missing,
             message=message,
         )
+
+    async def save_booking(
+        self,
+        db: AsyncSession,
+        session_id: str,
+        slots: BookingSlots,
+    ) -> Booking:
+        booking = Booking(
+            id=uuid.uuid4(),
+            session_id=session_id,
+            name=slots.name or "Unknown",
+            email=slots.email or "unknown@example.com",
+            booking_date=slots.date or "TBD",
+            booking_time=slots.time or "TBD",
+            status=BookingStatus.CONFIRMED.value,
+        )
+        db.add(booking)
+        await db.commit()
+        await db.refresh(booking)
+        logger.info(f"Confirmed booking created: ID {booking.id} for {booking.name} on {booking.booking_date} at {booking.booking_time}")
+        return booking
 
 
 booking_service = BookingService()
