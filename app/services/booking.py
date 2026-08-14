@@ -60,12 +60,18 @@ Extract interview booking intent and slots in JSON:"""
             missing.append("time")
 
         is_complete = is_intent and len(missing) == 0
+        message = None
+
+        if is_intent and not is_complete:
+            missing_str = ", ".join(missing)
+            message = f"I'd be glad to help book your interview! Please provide the missing information: {missing_str}."
 
         return BookingExtractionResult(
             is_booking_intent=is_intent,
             slots=slots,
             is_complete=is_complete,
             missing_fields=missing,
+            message=message,
         )
 
 
