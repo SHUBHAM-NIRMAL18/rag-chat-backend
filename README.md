@@ -6,40 +6,7 @@ A production-grade Retrieval-Augmented Generation (RAG) backend built with **Fas
 
 ## Architecture Overview
 
-```
-                        +---------------------------------------------+
-                        |                 Client App                  |
-                        +----------------------+----------------------+
-                                               |
-                     +-------------------------+-------------------------+
-                     |                                                   |
-             [Document Ingestion]                                [Conversational Chat]
-                     |                                                   |
-                     v                                                   v
-           POST /api/v1/ingest                                   POST /api/v1/chat
-                     |                                                   |
-      +--------------+--------------+                     +--------------+--------------+
-      |                             |                     |                             |
-[Fixed / Semantic             [Gemini Embed]        [Redis Memory]               [Custom Retrieval]
-    Chunking]               (text-embedding-004)   (Fetch Session Turns)        (Cosine Search in Qdrant)
-      |                             |                     |                             |
-      v                             v                     +--------------+--------------+
-[PostgreSQL Audit]          [Qdrant Vector DB]                           |
- (Document & Chunks)       (Indexed Chunks + Payload)                    v
-                                                              [Custom Prompt Builder]
-                                                                (Grounding + Context)
-                                                                         |
-                                                                         v
-                                                               [Gemini LLM Generation]
-                                                               (Grounded Response / Slots)
-                                                                         |
-                                                          +--------------+--------------+
-                                                          |                             |
-                                                   [Save Redis Turn]             [Booking Detected?]
-                                                                                        |
-                                                                                        v
-                                                                                [PostgreSQL Booking]
-```
+![Modern RAG Backend System Architecture](assets/architecture_diagram.png)
 
 ---
 
