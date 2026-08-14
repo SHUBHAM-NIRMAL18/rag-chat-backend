@@ -57,6 +57,9 @@ async def ingest_document(
     vector_ids = [str(uuid.uuid4()) for _ in text_chunks]
     await vector_store.upsert_chunks(vectors=embeddings, payloads=payloads, ids=vector_ids)
 
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+
     doc_record = Document(
         id=document_id,
         filename=file.filename or "unknown",
@@ -64,6 +67,7 @@ async def ingest_document(
         file_size_bytes=file_size,
         chunk_strategy=strategy.value,
         chunk_count=len(text_chunks),
+        created_at=now,
     )
     db.add(doc_record)
 
@@ -74,6 +78,7 @@ async def ingest_document(
             chunk_index=c.index,
             vector_id=vid,
             text_content=c.text,
+            created_at=now,
         )
         for c, vid in zip(text_chunks, vector_ids)
     ]

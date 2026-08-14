@@ -83,6 +83,7 @@ Extract interview booking intent and slots in JSON:"""
         session_id: str,
         slots: BookingSlots,
     ) -> Booking:
+        from datetime import datetime, timezone
         booking = Booking(
             id=uuid.uuid4(),
             session_id=session_id,
@@ -91,6 +92,7 @@ Extract interview booking intent and slots in JSON:"""
             booking_date=slots.date or "TBD",
             booking_time=slots.time or "TBD",
             status=BookingStatus.CONFIRMED.value,
+            created_at=datetime.now(timezone.utc),
         )
         db.add(booking)
         await db.commit()
