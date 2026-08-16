@@ -81,9 +81,9 @@ class QdrantVectorStore:
                 ]
             )
 
-        search_result = await self.client.search(
+        search_result = await self.client.query_points(
             collection_name=self.collection_name,
-            query_vector=query_vector,
+            query=query_vector,
             limit=limit,
             score_threshold=score_threshold,
             query_filter=query_filter,
@@ -96,7 +96,7 @@ class QdrantVectorStore:
                 "score": point.score,
                 "payload": point.payload or {},
             }
-            for point in search_result
+            for point in search_result.points
         ]
 
     async def delete_document_chunks(self, document_id: str) -> None:
