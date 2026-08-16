@@ -38,12 +38,27 @@ class GeminiLLMService:
             system_instruction=system_instruction,
         )
 
-        response = client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=config,
-        )
-        return response.text or ""
+        candidate_models = [self.model_name, "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-3.5-flash"]
+        seen_models = set()
+        last_exception = None
+
+        for m in candidate_models:
+            if not m or m in seen_models:
+                continue
+            seen_models.add(m)
+            try:
+                response = client.models.generate_content(
+                    model=m,
+                    contents=prompt,
+                    config=config,
+                )
+                return response.text or ""
+            except Exception as e:
+                last_exception = e
+                logger.warning(f"Gemini generate_text failed with model {m}: {e}. Retrying with next available model...")
+
+        logger.error(f"All candidate models failed for generate_text: {last_exception}")
+        return "I encountered a temporary service availability issue while contacting the AI model. Please try again in a moment."
 
     async def generate_json(
         self,
@@ -61,18 +76,28 @@ class GeminiLLMService:
             system_instruction=system_instruction,
         )
 
-        response = client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=config,
-        )
+        candidate_models = [self.model_name, "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-3.5-flash"]
+        seen_models = set()
+        last_exception = None
 
-        raw_text = response.text or "{}"
-        try:
-            return json.loads(raw_text)
-        except json.JSONDecodeError:
-            logger.error(f"Failed to parse LLM JSON output: {raw_text}")
-            return {}
+        for m in candidate_models:
+            if not m or m in seen_models:
+                continue
+            seen_models.add(m)
+            try:
+                response = client.models.generate_content(
+                    model=m,
+                    contents=prompt,
+                    config=config,
+                )
+                raw_text = response.text or "{}"
+                return json.loads(raw_text)
+            except Exception as e:
+                last_exception = e
+                logger.warning(f"Gemini generate_json failed with model {m}: {e}. Retrying with next available model...")
+
+        logger.error(f"All candidate models failed for generate_json: {last_exception}")
+        return {}
 
 
 llm_service = GeminiLLMService()
