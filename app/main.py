@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
@@ -50,6 +51,10 @@ def create_application() -> FastAPI:
     )
 
     application.include_router(api_router, prefix=settings.API_V1_STR)
+
+    @application.get("/", include_in_schema=False)
+    async def root():
+        return RedirectResponse(url="/ui/")
 
     @application.get("/health", tags=["System"])
     async def root_health():
