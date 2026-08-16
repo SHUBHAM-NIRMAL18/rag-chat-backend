@@ -15,8 +15,8 @@ class Settings(BaseSettings):
     DEBUG: bool = False
 
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-1.5-flash"
-    EMBEDDING_MODEL: str = "text-embedding-004"
+    GEMINI_MODEL: str = "gemini-flash-latest"
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
 
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
