@@ -37,7 +37,10 @@ class GeminiEmbeddingService:
             response = client.models.embed_content(
                 model=self.model_name,
                 contents=batch,
-                config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT"),
+                config=types.EmbedContentConfig(
+                    task_type="RETRIEVAL_DOCUMENT",
+                    output_dimensionality=settings.QDRANT_VECTOR_SIZE,
+                ),
             )
             for emb in response.embeddings:
                 all_embeddings.append(emb.values)
@@ -53,7 +56,10 @@ class GeminiEmbeddingService:
         response = client.models.embed_content(
             model=self.model_name,
             contents=query,
-            config=types.EmbedContentConfig(task_type="RETRIEVAL_QUERY"),
+            config=types.EmbedContentConfig(
+                task_type="RETRIEVAL_QUERY",
+                output_dimensionality=settings.QDRANT_VECTOR_SIZE,
+            ),
         )
         if response.embeddings:
             return response.embeddings[0].values
