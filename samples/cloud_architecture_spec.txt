@@ -1,0 +1,18 @@
+# Nexus Platform: Distributed RAG Architecture Specification
+
+## 1. System Components & Retrieval Pipeline
+The Nexus RAG engine processes incoming multi-modal documentation through high-throughput asynchronous parsing and embedding pipelines.
+- Embedding Generation: All textual chunks are vectorized using text-embedding-004 generating 768-dimensional dense vectors.
+- Vector Indexing: Vectors and associative document metadata payloads are stored in Qdrant with Cosine distance metric and HNSW indexing for sub-10ms similarity search.
+- Relational Metadata: Document lifecycle audit logs, chunk spans, and interview records are persisted transactionally in PostgreSQL 16 using asyncpg connection pooling.
+- Conversation Session Cache: Multi-turn chat memory and slot extraction states are maintained in Redis 7 with an automatic sliding TTL of 86,400 seconds (24 hours).
+
+## 2. Chunking Strategies & Thresholds
+The ingestion service supports two distinct strategies for partitioning documents:
+1. Fixed-Size Chunking: Splits documents into fixed character windows (default 500 characters) with a configurable sliding overlap (default 50 characters) to ensure continuity across boundaries.
+2. Semantic / Structural Chunking: Splits documents along natural paragraph, sentence, and header delimiters to preserve cohesive thoughts and semantic context.
+
+## 3. SLA and Retrieval Thresholds
+- Retrieval Top-K defaults to 4 most relevant chunks per query.
+- Cosine similarity threshold for high-confidence grounding is set to 0.70.
+- Peak retrieval latency target is less than 50 milliseconds under 200 concurrent requests.

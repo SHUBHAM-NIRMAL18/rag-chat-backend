@@ -19,6 +19,7 @@ class IngestionResponse(BaseModel):
     file_size_bytes: int
     chunk_strategy: ChunkStrategy
     chunk_count: int
+    content_hash: Optional[str] = None
     created_at: datetime
     message: str = "Document successfully ingested and indexed"
 
@@ -32,6 +33,7 @@ class DocumentResponse(BaseModel):
     file_size_bytes: int
     chunk_strategy: str
     chunk_count: int
+    content_hash: Optional[str] = None
     created_at: datetime
 
 

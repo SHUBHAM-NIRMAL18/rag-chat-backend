@@ -1,7 +1,8 @@
 import uuid
 from typing import List
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 from app.api.deps import get_db, get_vector_store
 from app.core.config import settings
 from app.models.document import Document, DocumentChunk
@@ -18,7 +19,7 @@ router = APIRouter(tags=["Ingestion"])
     "/ingest",
     response_model=IngestionResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Ingest a document (.pdf or .txt)",
+    summary="Ingest a document (.pdf, .txt, .md, .json) with deduplication",
 )
 async def ingest_document(
     file: UploadFile = File(...),
@@ -28,13 +29,28 @@ async def ingest_document(
     db: AsyncSession = Depends(get_db),
     vector_store: QdrantVectorStore = Depends(get_vector_store),
 ) -> IngestionResponse:
-    text, ext, file_size = await document_parser.extract_text_from_file(file)
+    text, ext, file_size, content_hash = await document_parser.extract_text_from_file(file)
+
+    # Check for duplicate document via SHA-256 content hash
+    existing_query = select(Document).where(Document.content_hash == content_hash)
+    existing_doc = (await db.execute(existing_query)).scalar_one_or_none()
+    if existing_doc:
+        return IngestionResponse(
+            document_id=existing_doc.id,
+            filename=existing_doc.filename,
+            file_type=existing_doc.file_type,
+            file_size_bytes=existing_doc.file_size_bytes,
+            chunk_strategy=ChunkStrategy(existing_doc.chunk_strategy),
+            chunk_count=existing_doc.chunk_count,
+            content_hash=existing_doc.content_hash,
+            created_at=existing_doc.created_at,
+            message="Document already exists with identical content. Returning existing indexed document.",
+        )
 
     chunker = get_chunker(strategy=strategy, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     text_chunks = chunker.chunk(text)
 
     if not text_chunks:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Document could not be chunked.")
 
     document_id = uuid.uuid4()
@@ -67,6 +83,7 @@ async def ingest_document(
         file_size_bytes=file_size,
         chunk_strategy=strategy.value,
         chunk_count=len(text_chunks),
+        content_hash=content_hash,
         created_at=now,
     )
     db.add(doc_record)
@@ -93,6 +110,7 @@ async def ingest_document(
         file_size_bytes=doc_record.file_size_bytes,
         chunk_strategy=strategy,
         chunk_count=doc_record.chunk_count,
+        content_hash=doc_record.content_hash,
         created_at=doc_record.created_at,
         message="Document successfully ingested, chunked, embedded, and indexed.",
     )

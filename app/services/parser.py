@@ -1,11 +1,13 @@
 import io
+import hashlib
 from typing import Tuple
 from pypdf import PdfReader
 from fastapi import UploadFile, HTTPException
 
 
 class DocumentParserService:
-    ALLOWED_EXTENSIONS = {".pdf", ".txt"}
+    ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md", ".json"}
+    MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB max
 
     @staticmethod
     def _extract_pdf_text(content: bytes) -> str:
@@ -13,7 +15,7 @@ class DocumentParserService:
         reader = PdfReader(pdf_file)
         extracted_text: list[str] = []
 
-        for page_num, page in enumerate(reader.pages):
+        for page in reader.pages:
             page_text = page.extract_text()
             if page_text:
                 extracted_text.append(page_text)
@@ -31,7 +33,7 @@ class DocumentParserService:
                 return content.decode("utf-8", errors="ignore").strip()
 
     @classmethod
-    async def extract_text_from_file(cls, file: UploadFile) -> Tuple[str, str, int]:
+    async def extract_text_from_file(cls, file: UploadFile) -> Tuple[str, str, int, str]:
         filename = file.filename or "unknown"
         ext = "." + filename.split(".")[-1].lower() if "." in filename else ""
 
@@ -47,6 +49,14 @@ class DocumentParserService:
         if file_size == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
+        if file_size > cls.MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File size exceeds maximum allowed limit of {cls.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB.",
+            )
+
+        content_hash = hashlib.sha256(content).hexdigest()
+
         if ext == ".pdf":
             text = cls._extract_pdf_text(content)
         else:
@@ -55,7 +65,7 @@ class DocumentParserService:
         if not text:
             raise HTTPException(status_code=400, detail="Could not extract any readable text from the file.")
 
-        return text, ext, file_size
+        return text, ext, file_size, content_hash
 
 
 document_parser = DocumentParserService()

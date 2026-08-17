@@ -1,0 +1,19 @@
+# Acme Corp Engineering Onboarding & Interview Scheduling Guide
+
+## 1. Company Overview & Engineering Culture
+Acme Corp builds enterprise-scale real-time intelligence platforms. We believe in autonomous teams, high code coverage, asynchronous communication, and continuous delivery. Our primary engineering stack includes Python, FastAPI, PostgreSQL, Redis, and Qdrant for vector search and AI agent orchestration.
+
+## 2. Technical Interview & Hiring Process
+Our engineering interview pipeline consists of three structured stages:
+- Stage 1: Technical Screening (45 minutes) - Discussion of past architectural experience and core system design principles.
+- Stage 2: Live Problem Solving & API Design (60 minutes) - Interactive pair-programming session focused on asynchronous concurrency, data modeling, and vector search integration.
+- Stage 3: Engineering Values & Team Fit (30 minutes) - Meeting with engineering leaders to discuss career goals and collaborative culture.
+
+Interview slots are available Monday through Friday between 9:00 AM and 5:00 PM EST. Candidates can schedule their preferred interview slot by providing their full name, email address, preferred date, and preferred time.
+
+## 3. Remote Work & Benefits
+Acme Corp operates as a remote-first organization with flexible working hours. Benefits include:
+- Comprehensive medical, dental, and vision insurance with 100% employer-covered premiums.
+- Annual learning & development stipend of $3,500 for conferences, books, and courses.
+- Home office budget of $1,200 upon joining.
+- 25 days of paid time off (PTO) plus regional public holidays.
