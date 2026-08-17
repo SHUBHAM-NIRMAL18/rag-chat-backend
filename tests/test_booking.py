@@ -60,11 +60,34 @@ async def test_booking_extraction_partial():
 
 
 @pytest.mark.asyncio
-async def test_booking_save():
+async def test_booking_fast_intent_bypass():
+    mock_llm = MagicMock()
+    mock_llm.generate_json = AsyncMock()
+
+    service = BookingService(llm=mock_llm)
+    # A purely informational query with no booking signals
+    result = await service.extract_slots_from_conversation(
+        current_message="What is the architecture of FastAPI and Qdrant in this repository?",
+        conversation_history=[],
+    )
+
+    assert result.is_booking_intent is False
+    assert result.is_complete is False
+    # LLM should not even be invoked on fast bypass
+    mock_llm.generate_json.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_booking_save_and_conflict():
     mock_db = AsyncMock(spec=AsyncSession)
     mock_db.add = MagicMock()
     mock_db.commit = AsyncMock()
     mock_db.refresh = AsyncMock()
+    
+    # Mock slot availability returning 0 (available)
+    mock_exec = MagicMock()
+    mock_exec.scalar = MagicMock(return_value=0)
+    mock_db.execute = AsyncMock(return_value=mock_exec)
 
     service = BookingService()
     slots = BookingSlots(
@@ -86,3 +109,15 @@ async def test_booking_save():
     assert booking.status == "CONFIRMED"
     mock_db.add.assert_called_once()
     mock_db.commit.assert_awaited_once()
+
+    # Now test conflict (slot already taken -> returns count > 0)
+    mock_exec_conflict = MagicMock()
+    mock_exec_conflict.scalar = MagicMock(return_value=1)
+    mock_db.execute = AsyncMock(return_value=mock_exec_conflict)
+
+    with pytest.raises(ValueError, match="already booked"):
+        await service.save_booking(
+            db=mock_db,
+            session_id="session-456",
+            slots=slots,
+        )

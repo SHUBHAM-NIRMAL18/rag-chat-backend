@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, AsyncGenerator
 from dataclasses import dataclass
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -36,6 +36,7 @@ class RAGPipeline:
         vector_store: QdrantVectorStore,
         limit: Optional[int] = None,
         score_threshold: Optional[float] = None,
+        filter_doc_id: Optional[str] = None,
     ) -> List[RetrievedChunk]:
         k = limit or self.top_k
         query_vector = await self.embeddings.embed_query(query)
@@ -44,6 +45,7 @@ class RAGPipeline:
             query_vector=query_vector,
             limit=k,
             score_threshold=score_threshold,
+            filter_doc_id=filter_doc_id,
         )
 
         retrieved: List[RetrievedChunk] = []
@@ -108,11 +110,35 @@ Assistant:"""
         vector_store: QdrantVectorStore,
         conversation_history: Optional[List[Dict[str, Any]]] = None,
         limit: Optional[int] = None,
+        filter_doc_id: Optional[str] = None,
     ) -> Tuple[str, List[RetrievedChunk]]:
-        chunks = await self.retrieve(query=query, vector_store=vector_store, limit=limit)
+        chunks = await self.retrieve(
+            query=query,
+            vector_store=vector_store,
+            limit=limit,
+            filter_doc_id=filter_doc_id,
+        )
         prompt, system_instruction = self.build_prompt(query, chunks, conversation_history)
         answer = await self.llm.generate_text(prompt=prompt, system_instruction=system_instruction)
         return answer, chunks
+
+    async def stream_grounded_answer(
+        self,
+        query: str,
+        vector_store: QdrantVectorStore,
+        conversation_history: Optional[List[Dict[str, Any]]] = None,
+        limit: Optional[int] = None,
+        filter_doc_id: Optional[str] = None,
+    ) -> Tuple[AsyncGenerator[str, None], List[RetrievedChunk]]:
+        chunks = await self.retrieve(
+            query=query,
+            vector_store=vector_store,
+            limit=limit,
+            filter_doc_id=filter_doc_id,
+        )
+        prompt, system_instruction = self.build_prompt(query, chunks, conversation_history)
+        stream_gen = self.llm.stream_text(prompt=prompt, system_instruction=system_instruction)
+        return stream_gen, chunks
 
 
 rag_pipeline = RAGPipeline()
