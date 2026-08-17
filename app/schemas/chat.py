@@ -6,6 +6,7 @@ class ChatRequest(BaseModel):
     session_id: str = Field(..., description="Unique session identifier for multi-turn history")
     message: str = Field(..., min_length=1, description="User message")
     top_k: Optional[int] = Field(None, description="Number of document chunks to retrieve")
+    document_id: Optional[str] = Field(None, description="Optional document ID to scope retrieval to a specific document")
 
 
 class SourceCitation(BaseModel):

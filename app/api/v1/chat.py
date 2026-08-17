@@ -1,5 +1,7 @@
-from typing import List, Optional
+import json
+from typing import List, Optional, AsyncGenerator
 from fastapi import APIRouter, Depends, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 from app.api.deps import get_db, get_redis, get_vector_store
@@ -32,19 +34,27 @@ async def chat_message(
     answer: str = ""
 
     if booking_result.is_complete:
-        saved_booking = await booking_service.save_booking(
-            db=db,
-            session_id=payload.session_id,
-            slots=booking_result.slots,
-        )
-        answer = (
-            f"🎉 Great news! Your interview has been successfully booked for {saved_booking.booking_date} "
-            f"at {saved_booking.booking_time}. A confirmation has been sent to {saved_booking.email}."
-        )
-        booking_payload = {
-            "status": "CONFIRMED",
-            "booking": BookingResponse.model_validate(saved_booking).model_dump(mode="json"),
-        }
+        try:
+            saved_booking = await booking_service.save_booking(
+                db=db,
+                session_id=payload.session_id,
+                slots=booking_result.slots,
+            )
+            answer = (
+                f"🎉 Great news! Your interview has been successfully booked for {saved_booking.booking_date} "
+                f"at {saved_booking.booking_time}. A confirmation has been registered for {saved_booking.email}."
+            )
+            booking_payload = {
+                "status": "CONFIRMED",
+                "booking": BookingResponse.model_validate(saved_booking).model_dump(mode="json"),
+            }
+        except ValueError as e:
+            answer = f"⚠️ {str(e)}"
+            booking_payload = {
+                "status": "SLOT_UNAVAILABLE",
+                "slots": booking_result.slots.model_dump(),
+                "error": str(e),
+            }
     elif booking_result.is_booking_intent:
         answer = booking_result.message or "I can help you book an interview. Could you please share your name, email, preferred date, and time?"
         booking_payload = {
@@ -58,6 +68,7 @@ async def chat_message(
             vector_store=vector_store,
             conversation_history=history,
             limit=payload.top_k,
+            filter_doc_id=payload.document_id,
         )
         sources = [
             SourceCitation(
@@ -83,6 +94,110 @@ async def chat_message(
         response=answer,
         sources=sources,
         booking=booking_payload,
+    )
+
+
+@router.post("/stream", summary="Stream chat response using Server-Sent Events (SSE)")
+async def chat_message_stream(
+    payload: ChatRequest,
+    redis_client: aioredis.Redis = Depends(get_redis),
+    vector_store: QdrantVectorStore = Depends(get_vector_store),
+    db: AsyncSession = Depends(get_db),
+):
+    """Real-time token-by-token streaming endpoint via Server-Sent Events."""
+    history = await redis_memory_service.get_history(redis_client, payload.session_id)
+
+    booking_result = await booking_service.extract_slots_from_conversation(
+        current_message=payload.message,
+        conversation_history=history,
+    )
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        nonlocal history
+        full_text_accum = []
+
+        if booking_result.is_complete:
+            try:
+                saved_booking = await booking_service.save_booking(
+                    db=db,
+                    session_id=payload.session_id,
+                    slots=booking_result.slots,
+                )
+                answer = (
+                    f"🎉 Great news! Your interview has been successfully booked for {saved_booking.booking_date} "
+                    f"at {saved_booking.booking_time}. A confirmation has been registered for {saved_booking.email}."
+                )
+                b_dict = {
+                    "status": "CONFIRMED",
+                    "booking": BookingResponse.model_validate(saved_booking).model_dump(mode="json"),
+                }
+            except ValueError as e:
+                answer = f"⚠️ {str(e)}"
+                b_dict = {
+                    "status": "SLOT_UNAVAILABLE",
+                    "slots": booking_result.slots.model_dump(),
+                    "error": str(e),
+                }
+
+            yield f"event: booking\ndata: {json.dumps(b_dict)}\n\n"
+            yield f"event: token\ndata: {json.dumps({'token': answer})}\n\n"
+            full_text_accum.append(answer)
+
+        elif booking_result.is_booking_intent:
+            answer = booking_result.message or "I can help you book an interview. Could you please share your name, email, preferred date, and time?"
+            b_dict = {
+                "status": "IN_PROGRESS",
+                "slots": booking_result.slots.model_dump(),
+                "missing_fields": booking_result.missing_fields,
+            }
+            yield f"event: booking\ndata: {json.dumps(b_dict)}\n\n"
+            yield f"event: token\ndata: {json.dumps({'token': answer})}\n\n"
+            full_text_accum.append(answer)
+
+        else:
+            stream_gen, retrieved_chunks = await rag_pipeline.stream_grounded_answer(
+                query=payload.message,
+                vector_store=vector_store,
+                conversation_history=history,
+                limit=payload.top_k,
+                filter_doc_id=payload.document_id,
+            )
+
+            citations = [
+                {
+                    "chunk_id": c.chunk_id,
+                    "document_id": c.document_id,
+                    "filename": c.filename,
+                    "chunk_index": c.chunk_index,
+                    "score": round(c.score, 4),
+                    "text_snippet": c.text[:200] + ("..." if len(c.text) > 200 else ""),
+                }
+                for c in retrieved_chunks
+            ]
+            yield f"event: sources\ndata: {json.dumps({'sources': citations})}\n\n"
+
+            async for token in stream_gen:
+                full_text_accum.append(token)
+                yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+
+        complete_response = "".join(full_text_accum)
+        await redis_memory_service.add_turn(
+            redis_client=redis_client,
+            session_id=payload.session_id,
+            user_message=payload.message,
+            assistant_message=complete_response,
+        )
+
+        yield f"event: done\ndata: {json.dumps({'session_id': payload.session_id, 'full_text': complete_response})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
