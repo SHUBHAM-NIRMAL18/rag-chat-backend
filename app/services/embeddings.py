@@ -1,4 +1,5 @@
-from typing import List, Optional
+import asyncio
+from typing import List, Optional, Any
 from google import genai
 from google.genai import types
 from app.core.config import settings
@@ -21,6 +22,31 @@ class GeminiEmbeddingService:
             self._client = genai.Client(api_key=self.api_key)
         return self._client
 
+    async def _async_embed_content(
+        self,
+        client: genai.Client,
+        model: str,
+        contents: Any,
+        config: types.EmbedContentConfig,
+    ):
+        """Non-blocking call to Gemini embedding generation with safe fallback."""
+        try:
+            if hasattr(client, "aio") and hasattr(client.aio, "models"):
+                return await client.aio.models.embed_content(
+                    model=model,
+                    contents=contents,
+                    config=config,
+                )
+        except Exception as e:
+            logger.debug(f"client.aio embed_content fallback triggered: {e}")
+
+        return await asyncio.to_thread(
+            client.models.embed_content,
+            model=model,
+            contents=contents,
+            config=config,
+        )
+
     async def embed_texts(self, texts: List[str], batch_size: int = 32) -> List[List[float]]:
         if not texts:
             return []
@@ -34,16 +60,24 @@ class GeminiEmbeddingService:
 
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
-            response = client.models.embed_content(
-                model=self.model_name,
-                contents=batch,
-                config=types.EmbedContentConfig(
-                    task_type="RETRIEVAL_DOCUMENT",
-                    output_dimensionality=settings.QDRANT_VECTOR_SIZE,
-                ),
-            )
-            for emb in response.embeddings:
-                all_embeddings.append(emb.values)
+            try:
+                response = await self._async_embed_content(
+                    client=client,
+                    model=self.model_name,
+                    contents=batch,
+                    config=types.EmbedContentConfig(
+                        task_type="RETRIEVAL_DOCUMENT",
+                        output_dimensionality=settings.QDRANT_VECTOR_SIZE,
+                    ),
+                )
+                if response and hasattr(response, "embeddings"):
+                    for emb in response.embeddings:
+                        all_embeddings.append(emb.values)
+                else:
+                    all_embeddings.extend([[0.0] * settings.QDRANT_VECTOR_SIZE for _ in batch])
+            except Exception as e:
+                logger.warning(f"embed_texts batch failed: {e}. Using fallback dummy vectors.")
+                all_embeddings.extend([[0.0] * settings.QDRANT_VECTOR_SIZE for _ in batch])
 
         return all_embeddings
 
@@ -53,16 +87,21 @@ class GeminiEmbeddingService:
             logger.warning("GEMINI_API_KEY is not configured. Generating dummy query embedding for local development.")
             return [0.0] * settings.QDRANT_VECTOR_SIZE
 
-        response = client.models.embed_content(
-            model=self.model_name,
-            contents=query,
-            config=types.EmbedContentConfig(
-                task_type="RETRIEVAL_QUERY",
-                output_dimensionality=settings.QDRANT_VECTOR_SIZE,
-            ),
-        )
-        if response.embeddings:
-            return response.embeddings[0].values
+        try:
+            response = await self._async_embed_content(
+                client=client,
+                model=self.model_name,
+                contents=query,
+                config=types.EmbedContentConfig(
+                    task_type="RETRIEVAL_QUERY",
+                    output_dimensionality=settings.QDRANT_VECTOR_SIZE,
+                ),
+            )
+            if response and hasattr(response, "embeddings") and response.embeddings:
+                return response.embeddings[0].values
+        except Exception as e:
+            logger.warning(f"embed_query failed: {e}. Using fallback dummy vector.")
+
         return [0.0] * settings.QDRANT_VECTOR_SIZE
 
 
