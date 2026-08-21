@@ -34,10 +34,11 @@ async_session_maker = async_sessionmaker(
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
+    """Yield a database session. Callers are responsible for committing.
+    Rolls back automatically on unhandled exceptions."""
     async with async_session_maker() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise
