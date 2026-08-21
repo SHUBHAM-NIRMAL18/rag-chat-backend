@@ -1,4 +1,5 @@
 from typing import List, Dict, Any, Optional, Tuple, AsyncGenerator
+import redis.asyncio as aioredis
 from dataclasses import dataclass
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -37,9 +38,10 @@ class RAGPipeline:
         limit: Optional[int] = None,
         score_threshold: Optional[float] = None,
         filter_doc_id: Optional[str] = None,
+        redis_client: Optional[aioredis.Redis] = None,
     ) -> List[RetrievedChunk]:
         k = limit or self.top_k
-        query_vector = await self.embeddings.embed_query(query)
+        query_vector = await self.embeddings.embed_query(query, redis_client=redis_client)
 
         search_results = await vector_store.search(
             query_vector=query_vector,
@@ -111,12 +113,14 @@ Assistant:"""
         conversation_history: Optional[List[Dict[str, Any]]] = None,
         limit: Optional[int] = None,
         filter_doc_id: Optional[str] = None,
+        redis_client: Optional[aioredis.Redis] = None,
     ) -> Tuple[str, List[RetrievedChunk]]:
         chunks = await self.retrieve(
             query=query,
             vector_store=vector_store,
             limit=limit,
             filter_doc_id=filter_doc_id,
+            redis_client=redis_client,
         )
         prompt, system_instruction = self.build_prompt(query, chunks, conversation_history)
         answer = await self.llm.generate_text(prompt=prompt, system_instruction=system_instruction)
@@ -129,12 +133,14 @@ Assistant:"""
         conversation_history: Optional[List[Dict[str, Any]]] = None,
         limit: Optional[int] = None,
         filter_doc_id: Optional[str] = None,
+        redis_client: Optional[aioredis.Redis] = None,
     ) -> Tuple[AsyncGenerator[str, None], List[RetrievedChunk]]:
         chunks = await self.retrieve(
             query=query,
             vector_store=vector_store,
             limit=limit,
             filter_doc_id=filter_doc_id,
+            redis_client=redis_client,
         )
         prompt, system_instruction = self.build_prompt(query, chunks, conversation_history)
         stream_gen = self.llm.stream_text(prompt=prompt, system_instruction=system_instruction)
