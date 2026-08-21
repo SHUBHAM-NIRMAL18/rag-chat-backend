@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     REDIS_PASSWORD: Optional[str] = None
     REDIS_URL: Optional[str] = None
     REDIS_SESSION_TTL: int = 86400
+    REDIS_MEMORY_MAX_MESSAGES: int = 100
 
     @property
     def redis_connection_url(self) -> str:
@@ -53,6 +54,20 @@ class Settings(BaseSettings):
         if self.REDIS_PASSWORD:
             return f"redis://:{self.REDIS_PASSWORD}@{self.REDIS_HOST}:{self.REDIS_PORT}/0"
         return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
+
+    CORS_ORIGINS: str = "*"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """Parse comma-separated CORS_ORIGINS into a list."""
+        if self.CORS_ORIGINS.strip() == "*":
+            return ["*"]
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    RATE_LIMIT_REQUESTS: int = 30
+    RATE_LIMIT_WINDOW_SECONDS: int = 60
+
+    EMBEDDING_CACHE_TTL: int = 3600
 
     DEFAULT_CHUNK_SIZE: int = 500
     DEFAULT_CHUNK_OVERLAP: int = 50
