@@ -9,8 +9,9 @@ logger = get_logger(__name__)
 
 
 class RedisMemoryService:
-    def __init__(self, ttl: Optional[int] = None):
+    def __init__(self, ttl: Optional[int] = None, max_messages: Optional[int] = None):
         self.ttl = ttl or settings.REDIS_SESSION_TTL
+        self.max_messages = max_messages or settings.REDIS_MEMORY_MAX_MESSAGES
 
     def _get_key(self, session_id: str) -> str:
         return f"chat:session:{session_id}"
@@ -41,8 +42,12 @@ class RedisMemoryService:
             "content": content,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-        await redis_client.rpush(key, json.dumps(message))
-        await redis_client.expire(key, self.ttl)
+        pipe = await redis_client.pipeline(transaction=True)
+        pipe.rpush(key, json.dumps(message))
+        # Cap the list to max_messages to prevent unbounded memory growth
+        pipe.ltrim(key, -self.max_messages, -1)
+        pipe.expire(key, self.ttl)
+        await pipe.execute()
 
     async def add_turn(
         self,
