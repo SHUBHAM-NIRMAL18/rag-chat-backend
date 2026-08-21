@@ -69,6 +69,7 @@ async def chat_message(
             conversation_history=history,
             limit=payload.top_k,
             filter_doc_id=payload.document_id,
+            redis_client=redis_client,
         )
         sources = [
             SourceCitation(
@@ -161,6 +162,7 @@ async def chat_message_stream(
                 conversation_history=history,
                 limit=payload.top_k,
                 filter_doc_id=payload.document_id,
+                redis_client=redis_client,
             )
 
             citations = [
