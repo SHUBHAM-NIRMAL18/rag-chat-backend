@@ -13,6 +13,7 @@ from app.api.v1.router import api_router
 from app.db.postgres import init_db, close_db, engine
 from app.db.redis import get_redis_client, close_redis
 from app.api.deps import vector_store_instance
+from app.middleware.rate_limit import RateLimitMiddleware
 import app.models.document
 import app.models.booking
 
@@ -27,6 +28,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await init_db()
     except Exception as e:
         logger.warning(f"Database initialization warning: {e}")
+    # Initialize Qdrant collection once at startup instead of per-request
+    try:
+        await vector_store_instance.ensure_collection()
+    except Exception as e:
+        logger.warning(f"Qdrant collection initialization warning: {e}")
     yield
     logger.info(f"Shutting down {settings.PROJECT_NAME}...")
     try:
@@ -54,9 +60,12 @@ def create_application() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Rate limiting middleware (must be added before CORS)
+    application.add_middleware(RateLimitMiddleware)
+
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=settings.cors_origin_list,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
