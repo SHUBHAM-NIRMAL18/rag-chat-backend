@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 from typing import List, Optional, Any
 from google import genai
 from google.genai import types
@@ -81,12 +83,40 @@ class GeminiEmbeddingService:
 
         return all_embeddings
 
-    async def embed_query(self, query: str) -> List[float]:
+    @staticmethod
+    def _cache_key(query: str) -> str:
+        """Deterministic cache key for a query embedding."""
+        h = hashlib.sha256(query.strip().lower().encode("utf-8")).hexdigest()[:16]
+        return f"emb_cache:{h}"
+
+    async def embed_query(
+        self,
+        query: str,
+        redis_client=None,
+    ) -> List[float]:
+        """Embed a single query string with optional Redis caching.
+
+        If a redis_client is provided and the query has been embedded before,
+        the cached vector is returned directly — saving a Gemini API call.
+        """
+        # Check cache first
+        if redis_client is not None:
+            try:
+                cache_key = self._cache_key(query)
+                cached = await redis_client.get(cache_key)
+                if cached:
+                    logger.debug(f"Embedding cache HIT for query: {query[:50]}...")
+                    return json.loads(cached)
+            except Exception as e:
+                logger.debug(f"Embedding cache read failed (non-fatal): {e}")
+
+        # Generate fresh embedding
         client = self._get_client()
         if not client:
             logger.warning("GEMINI_API_KEY is not configured. Generating dummy query embedding for local development.")
             return [0.0] * settings.QDRANT_VECTOR_SIZE
 
+        vector = [0.0] * settings.QDRANT_VECTOR_SIZE
         try:
             response = await self._async_embed_content(
                 client=client,
@@ -98,11 +128,24 @@ class GeminiEmbeddingService:
                 ),
             )
             if response and hasattr(response, "embeddings") and response.embeddings:
-                return response.embeddings[0].values
+                vector = response.embeddings[0].values
         except Exception as e:
             logger.warning(f"embed_query failed: {e}. Using fallback dummy vector.")
 
-        return [0.0] * settings.QDRANT_VECTOR_SIZE
+        # Store in cache
+        if redis_client is not None:
+            try:
+                cache_key = self._cache_key(query)
+                await redis_client.set(
+                    cache_key,
+                    json.dumps(vector),
+                    ex=settings.EMBEDDING_CACHE_TTL,
+                )
+                logger.debug(f"Embedding cached for query: {query[:50]}...")
+            except Exception as e:
+                logger.debug(f"Embedding cache write failed (non-fatal): {e}")
+
+        return vector
 
 
 embedding_service = GeminiEmbeddingService()
