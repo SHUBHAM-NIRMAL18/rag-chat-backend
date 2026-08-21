@@ -13,16 +13,30 @@ class QdrantVectorStore:
         self,
         host: Optional[str] = None,
         port: Optional[int] = None,
+        grpc_port: Optional[int] = None,
         collection_name: Optional[str] = None,
         vector_size: Optional[int] = None,
     ):
         self.host = host or settings.QDRANT_HOST
         self.port = port or settings.QDRANT_PORT
+        self.grpc_port = grpc_port or settings.QDRANT_GRPC_PORT
         self.collection_name = collection_name or settings.QDRANT_COLLECTION_NAME
         self.vector_size = vector_size or settings.QDRANT_VECTOR_SIZE
-        self.client = AsyncQdrantClient(host=self.host, port=self.port)
+        self._collection_verified = False
+
+        # Use gRPC for faster vector operations (~2-3x speedup over REST)
+        self.client = AsyncQdrantClient(
+            host=self.host,
+            port=self.port,
+            grpc_port=self.grpc_port,
+            prefer_grpc=True,
+        )
 
     async def ensure_collection(self) -> None:
+        """Create the collection if it doesn't exist. Call once at startup."""
+        if self._collection_verified:
+            return
+
         collections = await self.client.get_collections()
         collection_names = [col.name for col in collections.collections]
 
@@ -36,6 +50,10 @@ class QdrantVectorStore:
                 ),
             )
             logger.info(f"Qdrant collection '{self.collection_name}' created.")
+        else:
+            logger.info(f"Qdrant collection '{self.collection_name}' already exists.")
+
+        self._collection_verified = True
 
     async def upsert_chunks(
         self,
@@ -43,7 +61,6 @@ class QdrantVectorStore:
         payloads: List[Dict[str, Any]],
         ids: Optional[List[str]] = None,
     ) -> List[str]:
-        await self.ensure_collection()
         point_ids = ids if ids is not None else [str(uuid.uuid4()) for _ in range(len(vectors))]
 
         points = [
@@ -68,8 +85,6 @@ class QdrantVectorStore:
         score_threshold: Optional[float] = None,
         filter_doc_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        await self.ensure_collection()
-
         query_filter = None
         if filter_doc_id:
             query_filter = rest_models.Filter(
