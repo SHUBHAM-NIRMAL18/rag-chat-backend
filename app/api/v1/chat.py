@@ -1,6 +1,6 @@
 import json
 from typing import List, Optional, AsyncGenerator
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Path, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
@@ -205,7 +205,7 @@ async def chat_message_stream(
 
 @router.get("/history/{session_id}", response_model=SessionHistoryResponse, summary="Get conversation history for a session")
 async def get_chat_history(
-    session_id: str,
+    session_id: str = Path(..., min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_\-\.:]+$", description="Session identifier"),
     redis_client: aioredis.Redis = Depends(get_redis),
 ) -> SessionHistoryResponse:
     history = await redis_memory_service.get_history(redis_client, session_id)
@@ -226,7 +226,7 @@ async def get_chat_history(
 
 @router.delete("/history/{session_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Clear session conversation history")
 async def clear_chat_history(
-    session_id: str,
+    session_id: str = Path(..., min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_\-\.:]+$", description="Session identifier"),
     redis_client: aioredis.Redis = Depends(get_redis),
 ) -> None:
     await redis_memory_service.clear_session(redis_client, session_id)
