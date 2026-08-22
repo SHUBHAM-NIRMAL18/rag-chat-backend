@@ -135,22 +135,45 @@ Extract interview booking intent and slots in JSON:"""
         session_id: str,
         slots: BookingSlots,
     ) -> Booking:
-        from datetime import datetime, timezone
+        from datetime import datetime, timezone, date as dt_date
 
-        booking_date = slots.date or "TBD"
-        booking_time = slots.time or "TBD"
+        if not slots.name or len(slots.name.strip()) < 2:
+            raise ValueError("A valid full name (at least 2 characters) is required for booking.")
 
-        # Check for slot collisions if date and time are provided
-        if booking_date != "TBD" and booking_time != "TBD":
-            available = await self.is_slot_available(db, booking_date, booking_time)
-            if not available:
-                raise ValueError(f"The slot on {booking_date} at {booking_time} is already booked. Please choose another time.")
+        if not slots.email or "@" not in slots.email:
+            raise ValueError("A valid email address is required for booking.")
+
+        booking_date = (slots.date or "").strip()
+        booking_time = (slots.time or "").strip()
+
+        if not booking_date:
+            raise ValueError("A booking date is required.")
+        if not booking_time:
+            raise ValueError("A booking time is required.")
+
+        # If date is in ISO format YYYY-MM-DD, validate it's not in the past
+        iso_match = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", booking_date)
+        if iso_match:
+            try:
+                parsed_d = dt_date(int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3)))
+                today = datetime.now(timezone.utc).date()
+                if parsed_d < today:
+                    raise ValueError(f"Cannot book an interview for a past date ({booking_date}). Please choose a future date.")
+            except ValueError as val_err:
+                if "Cannot book" in str(val_err):
+                    raise
+                raise ValueError(f"Invalid booking date ({booking_date}).")
+
+        # Check for slot collisions
+        available = await self.is_slot_available(db, booking_date, booking_time)
+        if not available:
+            raise ValueError(f"The slot on {booking_date} at {booking_time} is already booked. Please choose another time.")
 
         booking = Booking(
             id=uuid.uuid4(),
             session_id=session_id,
-            name=slots.name or "Unknown",
-            email=slots.email or "unknown@example.com",
+            name=slots.name.strip(),
+            email=slots.email.strip().lower(),
             booking_date=booking_date,
             booking_time=booking_time,
             status=BookingStatus.CONFIRMED.value,
