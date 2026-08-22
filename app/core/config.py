@@ -1,4 +1,5 @@
 from typing import Optional
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,7 +22,7 @@ class Settings(BaseSettings):
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 5432
+    POSTGRES_PORT: int = Field(5432, ge=1, le=65535)
     POSTGRES_DB: str = "rag_chat_db"
     DATABASE_URL: Optional[str] = None
 
@@ -35,17 +36,17 @@ class Settings(BaseSettings):
         )
 
     QDRANT_HOST: str = "localhost"
-    QDRANT_PORT: int = 6333
-    QDRANT_GRPC_PORT: int = 6334
+    QDRANT_PORT: int = Field(6333, ge=1, le=65535)
+    QDRANT_GRPC_PORT: int = Field(6334, ge=1, le=65535)
     QDRANT_COLLECTION_NAME: str = "document_chunks"
-    QDRANT_VECTOR_SIZE: int = 768
+    QDRANT_VECTOR_SIZE: int = Field(768, ge=1)
 
     REDIS_HOST: str = "localhost"
-    REDIS_PORT: int = 6379
+    REDIS_PORT: int = Field(6379, ge=1, le=65535)
     REDIS_PASSWORD: Optional[str] = None
     REDIS_URL: Optional[str] = None
-    REDIS_SESSION_TTL: int = 86400
-    REDIS_MEMORY_MAX_MESSAGES: int = 100
+    REDIS_SESSION_TTL: int = Field(86400, ge=60)
+    REDIS_MEMORY_MAX_MESSAGES: int = Field(100, ge=10, le=1000)
 
     @property
     def redis_connection_url(self) -> str:
@@ -64,14 +65,20 @@ class Settings(BaseSettings):
             return ["*"]
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
-    RATE_LIMIT_REQUESTS: int = 30
-    RATE_LIMIT_WINDOW_SECONDS: int = 60
+    RATE_LIMIT_REQUESTS: int = Field(30, ge=1)
+    RATE_LIMIT_WINDOW_SECONDS: int = Field(60, ge=1)
 
-    EMBEDDING_CACHE_TTL: int = 3600
+    EMBEDDING_CACHE_TTL: int = Field(3600, ge=60)
 
-    DEFAULT_CHUNK_SIZE: int = 500
-    DEFAULT_CHUNK_OVERLAP: int = 50
-    TOP_K_RETRIEVAL: int = 4
+    DEFAULT_CHUNK_SIZE: int = Field(500, ge=50, le=10000)
+    DEFAULT_CHUNK_OVERLAP: int = Field(50, ge=0, le=5000)
+    TOP_K_RETRIEVAL: int = Field(4, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def validate_chunk_settings(self) -> "Settings":
+        if self.DEFAULT_CHUNK_OVERLAP >= self.DEFAULT_CHUNK_SIZE:
+            raise ValueError("DEFAULT_CHUNK_OVERLAP must be strictly less than DEFAULT_CHUNK_SIZE.")
+        return self
 
 
 settings = Settings()
