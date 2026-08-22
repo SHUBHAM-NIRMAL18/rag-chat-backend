@@ -93,7 +93,7 @@ async def test_booking_save_and_conflict():
     slots = BookingSlots(
         name="Charlie Brown",
         email="charlie@example.com",
-        date="2026-08-20",
+        date="2026-09-20",
         time="10:00 AM",
     )
 
