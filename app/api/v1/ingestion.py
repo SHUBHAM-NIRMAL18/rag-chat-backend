@@ -22,14 +22,21 @@ router = APIRouter(tags=["Ingestion"])
     summary="Ingest a document (.pdf, .txt, .md, .json) with deduplication",
 )
 async def ingest_document(
-    file: UploadFile = File(...),
+    file: UploadFile = File(..., description="Document file (.pdf, .txt, .md, .json)"),
     strategy: ChunkStrategy = Query(ChunkStrategy.FIXED, description="Chunking strategy: fixed or semantic"),
-    chunk_size: int = Query(settings.DEFAULT_CHUNK_SIZE, description="Max characters per chunk"),
-    chunk_overlap: int = Query(settings.DEFAULT_CHUNK_OVERLAP, description="Overlap characters for fixed chunking"),
+    chunk_size: int = Query(settings.DEFAULT_CHUNK_SIZE, ge=50, le=10000, description="Max characters per chunk (50-10000)"),
+    chunk_overlap: int = Query(settings.DEFAULT_CHUNK_OVERLAP, ge=0, le=5000, description="Overlap characters for fixed chunking (0-5000)"),
     db: AsyncSession = Depends(get_db),
     vector_store: QdrantVectorStore = Depends(get_vector_store),
 ) -> IngestionResponse:
+    if strategy == ChunkStrategy.FIXED and chunk_overlap >= chunk_size:
+        raise HTTPException(
+            status_code=400,
+            detail=f"chunk_overlap ({chunk_overlap}) must be strictly less than chunk_size ({chunk_size}).",
+        )
+
     text, ext, file_size, content_hash = await document_parser.extract_text_from_file(file)
+    safe_filename = document_parser.sanitize_filename(file.filename or "unknown")
 
     # Check for duplicate document via SHA-256 content hash
     existing_query = select(Document).where(Document.content_hash == content_hash)
@@ -47,8 +54,11 @@ async def ingest_document(
             message="Document already exists with identical content. Returning existing indexed document.",
         )
 
-    chunker = get_chunker(strategy=strategy, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    text_chunks = chunker.chunk(text)
+    try:
+        chunker = get_chunker(strategy=strategy, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        text_chunks = chunker.chunk(text)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     if not text_chunks:
         raise HTTPException(status_code=400, detail="Document could not be chunked.")
@@ -63,7 +73,7 @@ async def ingest_document(
             "document_id": str(document_id),
             "chunk_index": c.index,
             "text": c.text,
-            "filename": file.filename or "unknown",
+            "filename": safe_filename,
             "file_type": ext,
             "strategy": strategy.value,
         }
@@ -78,7 +88,7 @@ async def ingest_document(
 
     doc_record = Document(
         id=document_id,
-        filename=file.filename or "unknown",
+        filename=safe_filename,
         file_type=ext,
         file_size_bytes=file_size,
         chunk_strategy=strategy.value,
