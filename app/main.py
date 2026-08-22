@@ -1,7 +1,8 @@
 import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Dict, Any
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +60,21 @@ def create_application() -> FastAPI:
         openapi_url=f"{settings.API_V1_STR}/openapi.json",
         lifespan=lifespan,
     )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        errors = []
+        for err in exc.errors():
+            loc = " -> ".join(str(l) for l in err.get("loc", []))
+            msg = err.get("msg", "Invalid value")
+            errors.append({"field": loc, "message": msg, "type": err.get("type", "value_error")})
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": "Request validation failed",
+                "errors": errors,
+            },
+        )
 
     # Rate limiting middleware (must be added before CORS)
     application.add_middleware(RateLimitMiddleware)
