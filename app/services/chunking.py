@@ -64,6 +64,12 @@ class FixedSizeChunker(BaseChunker):
 
 class SemanticStructuralChunker(BaseChunker):
     def __init__(self, max_chunk_size: int = 600, min_chunk_size: int = 100):
+        if max_chunk_size < 50:
+            raise ValueError("max_chunk_size must be at least 50")
+        if min_chunk_size < 0:
+            raise ValueError("min_chunk_size must be >= 0")
+        if min_chunk_size >= max_chunk_size:
+            raise ValueError("min_chunk_size must be strictly less than max_chunk_size")
         self.max_chunk_size = max_chunk_size
         self.min_chunk_size = min_chunk_size
         self.sentence_regex = re.compile(r"(?<=[.!?])\s+|\n{2,}")
