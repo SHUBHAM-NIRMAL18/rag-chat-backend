@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     DEFAULT_CHUNK_OVERLAP: int = Field(50, ge=0, le=5000)
     TOP_K_RETRIEVAL: int = Field(4, ge=1, le=50)
 
+    ENABLE_QUERY_REWRITING: bool = True
+    ENABLE_RERANKING: bool = True
+    RERANKER_MODEL: str = "ms-marco-TinyBERT-L-2-v2"
+    RETRIEVAL_SCORE_THRESHOLD: float = Field(0.35, ge=0.0, le=1.0)
+    RETRIEVAL_CANDIDATES_LIMIT: int = Field(12, ge=1, le=50)
+
     @model_validator(mode="after")
     def validate_chunk_settings(self) -> "Settings":
         if self.DEFAULT_CHUNK_OVERLAP >= self.DEFAULT_CHUNK_SIZE:
