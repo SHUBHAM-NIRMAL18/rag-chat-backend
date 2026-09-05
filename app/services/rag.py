@@ -6,6 +6,8 @@ from app.core.logging import get_logger
 from app.services.embeddings import GeminiEmbeddingService, embedding_service
 from app.services.llm import GeminiLLMService, llm_service
 from app.services.vectorstore import QdrantVectorStore
+from app.services.query_rewriter import ConversationalQueryRewriter, query_rewriter as default_query_rewriter
+from app.services.reranker import BaseReranker, reranker_service as default_reranker
 
 logger = get_logger(__name__)
 
@@ -18,6 +20,7 @@ class RetrievedChunk:
     chunk_index: int
     text: str
     score: float
+    rerank_score: Optional[float] = None
 
 
 class RAGPipeline:
@@ -25,11 +28,17 @@ class RAGPipeline:
         self,
         embeddings: Optional[GeminiEmbeddingService] = None,
         llm: Optional[GeminiLLMService] = None,
+        query_rewriter: Optional[ConversationalQueryRewriter] = None,
+        reranker: Optional[BaseReranker] = None,
         top_k: Optional[int] = None,
+        score_threshold: Optional[float] = None,
     ):
         self.embeddings = embeddings or embedding_service
         self.llm = llm or llm_service
+        self.query_rewriter = query_rewriter or default_query_rewriter
+        self.reranker = reranker or default_reranker
         self.top_k = top_k or settings.TOP_K_RETRIEVAL
+        self.score_threshold = score_threshold if score_threshold is not None else settings.RETRIEVAL_SCORE_THRESHOLD
 
     async def retrieve(
         self,
@@ -40,6 +49,7 @@ class RAGPipeline:
         filter_doc_id: Optional[str] = None,
         redis_client: Optional[aioredis.Redis] = None,
     ) -> List[RetrievedChunk]:
+        """Low-level direct vector search against Qdrant."""
         k = limit or self.top_k
         query_vector = await self.embeddings.embed_query(query, redis_client=redis_client)
 
@@ -61,10 +71,75 @@ class RAGPipeline:
                     chunk_index=payload.get("chunk_index", 0),
                     text=payload.get("text", ""),
                     score=r.get("score", 0.0),
+                    rerank_score=None,
                 )
             )
 
         return retrieved
+
+    async def retrieve_pipeline(
+        self,
+        query: str,
+        vector_store: QdrantVectorStore,
+        conversation_history: Optional[List[Dict[str, Any]]] = None,
+        limit: Optional[int] = None,
+        score_threshold: Optional[float] = None,
+        filter_doc_id: Optional[str] = None,
+        enable_rewriting: Optional[bool] = None,
+        enable_reranking: Optional[bool] = None,
+        redis_client: Optional[aioredis.Redis] = None,
+    ) -> Tuple[List[RetrievedChunk], str]:
+        """
+        Two-stage Advanced RAG retrieval pipeline:
+        1. Contextual Query Disambiguation (Query Rewriter)
+        2. Stage 1: Candidate Over-fetching from Qdrant
+        3. Dynamic Relevance Score Threshold Filtering
+        4. Stage 2: Cross-Encoder / FlashRank Reranking
+        """
+        # Step 1: Query Rewriting
+        should_rewrite = settings.ENABLE_QUERY_REWRITING if enable_rewriting is None else enable_rewriting
+        search_query = query
+        if should_rewrite:
+            search_query = await self.query_rewriter.rewrite_query(query, conversation_history)
+
+        # Step 2: Stage 1 Candidate Retrieval (over-fetch if reranking is enabled)
+        final_k = limit or self.top_k
+        should_rerank = settings.ENABLE_RERANKING if enable_reranking is None else enable_reranking
+        fetch_k = max(final_k * 3, settings.RETRIEVAL_CANDIDATES_LIMIT) if should_rerank else final_k
+
+        threshold = score_threshold if score_threshold is not None else self.score_threshold
+
+        candidates = await self.retrieve(
+            query=search_query,
+            vector_store=vector_store,
+            limit=fetch_k,
+            score_threshold=threshold,
+            filter_doc_id=filter_doc_id,
+            redis_client=redis_client,
+        )
+
+        if threshold is not None and threshold > 0.0:
+            candidates = [c for c in candidates if c.score >= threshold]
+
+        if not candidates:
+            logger.info(f"No document candidates passed threshold ({threshold}) for query: '{search_query}'")
+            return [], search_query
+
+        # Step 3: Stage 2 Reranking
+        if should_rerank and len(candidates) > 0:
+            reranked = await self.reranker.rerank(
+                query=query,  # Rerank using the user's authentic question
+                chunks=candidates,
+                top_k=final_k,
+            )
+            return reranked, search_query
+
+        # Fallback if reranking is disabled
+        for c in candidates:
+            if c.rerank_score is None:
+                c.rerank_score = c.score
+
+        return candidates[:final_k], search_query
 
     def build_prompt(
         self,
@@ -81,7 +156,12 @@ class RAGPipeline:
 
         context_blocks: List[str] = []
         for i, chunk in enumerate(retrieved_chunks, 1):
-            context_blocks.append(f"[Source {i} - File: {chunk.filename}, Chunk #{chunk.chunk_index}]:\n{chunk.text}")
+            score_info = f"Vector Score: {chunk.score:.4f}"
+            if chunk.rerank_score is not None:
+                score_info += f", Rerank Score: {chunk.rerank_score:.4f}"
+            context_blocks.append(
+                f"[Source {i} - File: {chunk.filename}, Chunk #{chunk.chunk_index} ({score_info})]:\n{chunk.text}"
+            )
 
         context_text = "\n\n".join(context_blocks) if context_blocks else "No relevant document context found."
 
@@ -112,19 +192,26 @@ Assistant:"""
         vector_store: QdrantVectorStore,
         conversation_history: Optional[List[Dict[str, Any]]] = None,
         limit: Optional[int] = None,
+        score_threshold: Optional[float] = None,
         filter_doc_id: Optional[str] = None,
+        enable_rewriting: Optional[bool] = None,
+        enable_reranking: Optional[bool] = None,
         redis_client: Optional[aioredis.Redis] = None,
-    ) -> Tuple[str, List[RetrievedChunk]]:
-        chunks = await self.retrieve(
+    ) -> Tuple[str, List[RetrievedChunk], str]:
+        chunks, search_query = await self.retrieve_pipeline(
             query=query,
             vector_store=vector_store,
+            conversation_history=conversation_history,
             limit=limit,
+            score_threshold=score_threshold,
             filter_doc_id=filter_doc_id,
+            enable_rewriting=enable_rewriting,
+            enable_reranking=enable_reranking,
             redis_client=redis_client,
         )
         prompt, system_instruction = self.build_prompt(query, chunks, conversation_history)
         answer = await self.llm.generate_text(prompt=prompt, system_instruction=system_instruction)
-        return answer, chunks
+        return answer, chunks, search_query
 
     async def stream_grounded_answer(
         self,
@@ -132,19 +219,26 @@ Assistant:"""
         vector_store: QdrantVectorStore,
         conversation_history: Optional[List[Dict[str, Any]]] = None,
         limit: Optional[int] = None,
+        score_threshold: Optional[float] = None,
         filter_doc_id: Optional[str] = None,
+        enable_rewriting: Optional[bool] = None,
+        enable_reranking: Optional[bool] = None,
         redis_client: Optional[aioredis.Redis] = None,
-    ) -> Tuple[AsyncGenerator[str, None], List[RetrievedChunk]]:
-        chunks = await self.retrieve(
+    ) -> Tuple[AsyncGenerator[str, None], List[RetrievedChunk], str]:
+        chunks, search_query = await self.retrieve_pipeline(
             query=query,
             vector_store=vector_store,
+            conversation_history=conversation_history,
             limit=limit,
+            score_threshold=score_threshold,
             filter_doc_id=filter_doc_id,
+            enable_rewriting=enable_rewriting,
+            enable_reranking=enable_reranking,
             redis_client=redis_client,
         )
         prompt, system_instruction = self.build_prompt(query, chunks, conversation_history)
         stream_gen = self.llm.stream_text(prompt=prompt, system_instruction=system_instruction)
-        return stream_gen, chunks
+        return stream_gen, chunks, search_query
 
 
 rag_pipeline = RAGPipeline()
