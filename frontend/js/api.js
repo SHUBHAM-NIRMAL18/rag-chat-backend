@@ -107,7 +107,7 @@ class ApiClient {
   }
 
   // --- Chat & Grounded RAG ---
-  async sendChatMessage(sessionId, message, topK = null, documentId = null) {
+  async sendChatMessage(sessionId, message, topK = null, documentId = null, options = {}) {
     const payload = {
       session_id: sessionId,
       message: message,
@@ -117,6 +117,15 @@ class ApiClient {
     }
     if (documentId) {
       payload.document_id = documentId;
+    }
+    if (options.enableRewriting !== undefined) {
+      payload.enable_rewriting = options.enableRewriting;
+    }
+    if (options.enableReranking !== undefined) {
+      payload.enable_reranking = options.enableReranking;
+    }
+    if (options.scoreThreshold !== undefined && options.scoreThreshold !== null) {
+      payload.score_threshold = parseFloat(options.scoreThreshold);
     }
 
     return this.request('/api/v1/chat', {
@@ -128,7 +137,7 @@ class ApiClient {
     });
   }
 
-  async streamChatMessage(sessionId, message, topK = null, documentId = null, onEvent = () => {}) {
+  async streamChatMessage(sessionId, message, topK = null, documentId = null, onEvent = () => {}, options = {}) {
     const payload = {
       session_id: sessionId,
       message: message,
@@ -138,6 +147,15 @@ class ApiClient {
     }
     if (documentId) {
       payload.document_id = documentId;
+    }
+    if (options.enableRewriting !== undefined) {
+      payload.enable_rewriting = options.enableRewriting;
+    }
+    if (options.enableReranking !== undefined) {
+      payload.enable_reranking = options.enableReranking;
+    }
+    if (options.scoreThreshold !== undefined && options.scoreThreshold !== null) {
+      payload.score_threshold = parseFloat(options.scoreThreshold);
     }
 
     const url = `${this.baseUrl}/api/v1/chat/stream`;

@@ -223,6 +223,15 @@ function initChatWorkspace() {
     });
   }
 
+  // Score Threshold Slider
+  const sliderThreshold = document.getElementById('slider-threshold');
+  const labelThreshold = document.getElementById('val-threshold');
+  if (sliderThreshold && labelThreshold) {
+    sliderThreshold.addEventListener('input', (e) => {
+      labelThreshold.textContent = (parseInt(e.target.value, 10) / 100).toFixed(2);
+    });
+  }
+
   // Prompt Preset Chips
   document.querySelectorAll('.preset-chip').forEach(chip => {
     chip.addEventListener('click', () => {
@@ -272,7 +281,23 @@ function clearChatUI() {
   `;
 }
 
+function showQueryRewriteBanner(original, rewritten) {
+  const banner = document.getElementById('deck-query-rewrite-banner');
+  const textEl = document.getElementById('deck-query-rewrite-text');
+  if (banner && textEl) {
+    banner.style.display = 'block';
+    textEl.innerHTML = `<span style="color: var(--text-muted);">From:</span> "${escapeHtml(original)}"<br/><span style="color: var(--accent-cyan); font-weight: 600;">➔</span> "${escapeHtml(rewritten)}"`;
+  }
+}
+
+function hideQueryRewriteBanner() {
+  const banner = document.getElementById('deck-query-rewrite-banner');
+  if (banner) banner.style.display = 'none';
+}
+
 function resetInspectionDeck() {
+  hideQueryRewriteBanner();
+
   // Reset Sources
   const sourcesContainer = document.getElementById('deck-sources-list');
   if (sourcesContainer) {
@@ -318,6 +343,24 @@ async function sendChatMessage() {
   const toggleStream = document.getElementById('toggle-stream');
   const isStream = toggleStream ? toggleStream.checked : true;
 
+  // Advanced RAG Options
+  const toggleRewrite = document.getElementById('toggle-rewrite');
+  const enableRewriting = toggleRewrite ? toggleRewrite.checked : true;
+
+  const toggleRerank = document.getElementById('toggle-rerank');
+  const enableReranking = toggleRerank ? toggleRerank.checked : true;
+
+  const sliderThreshold = document.getElementById('slider-threshold');
+  const scoreThreshold = sliderThreshold ? (parseInt(sliderThreshold.value, 10) / 100) : 0.35;
+
+  const chatOptions = {
+    enableRewriting,
+    enableReranking,
+    scoreThreshold,
+  };
+
+  hideQueryRewriteBanner();
+
   state.isGenerating = true;
   const btnSend = document.getElementById('btn-send');
   if (btnSend) btnSend.disabled = true;
@@ -348,12 +391,20 @@ async function sendChatMessage() {
     let accumulatedText = '';
     let streamSources = [];
     let streamBooking = null;
+    let streamRewrittenQuery = null;
 
     try {
       await api.streamChatMessage(state.sessionId, message, state.topK, docId, (eventType, data) => {
-        if (eventType === 'sources' && data?.sources) {
+        if (eventType === 'query_rewrite' && data?.rewritten) {
+          streamRewrittenQuery = data.rewritten;
+          showQueryRewriteBanner(data.original, data.rewritten);
+        } else if (eventType === 'sources' && data?.sources) {
           streamSources = data.sources;
-          updateSourcesInspector(streamSources);
+          if (data.rewritten_query) {
+            streamRewrittenQuery = data.rewritten_query;
+            showQueryRewriteBanner(message, data.rewritten_query);
+          }
+          updateSourcesInspector(streamSources, streamRewrittenQuery);
         } else if (eventType === 'booking' && data) {
           streamBooking = data;
           updateBookingVisualizer(data);
@@ -371,9 +422,12 @@ async function sendChatMessage() {
             const citDiv = document.createElement('div');
             citDiv.className = 'message-citations';
             citDiv.innerHTML = streamSources.map(s => `
-              <div class="citation-chip" title="Score: ${s.score}">
-                <span>📄 ${escapeHtml(s.filename)} #Chunk ${s.chunk_index}</span>
-                <span class="score-badge">${(s.score * 100).toFixed(1)}%</span>
+              <div class="citation-chip" title="Vector Score: ${(s.score * 100).toFixed(1)}%${s.rerank_score !== null && s.rerank_score !== undefined ? `, Rerank: ${(s.rerank_score * 100).toFixed(1)}%` : ''}">
+                <span>📄 ${escapeHtml(s.filename)} #${s.chunk_index}</span>
+                <span class="score-badge">${(s.score * 100).toFixed(0)}%</span>
+                ${s.rerank_score !== null && s.rerank_score !== undefined ? `
+                  <span class="score-badge" style="background-color: #312e81; color: #c7d2fe;">🎯 ${(s.rerank_score * 100).toFixed(0)}%</span>
+                ` : ''}
               </div>
             `).join('');
             contentEl.appendChild(citDiv);
@@ -383,11 +437,12 @@ async function sendChatMessage() {
             session_id: state.sessionId,
             response: accumulatedText,
             sources: streamSources,
+            rewritten_query: streamRewrittenQuery,
             booking: streamBooking,
             latency_ms: latencyMs,
           });
         }
-      });
+      }, chatOptions);
     } catch (err) {
       contentEl.innerHTML = `⚠️ **Error during streaming:** ${escapeHtml(err.message)}`;
       showToast(err.message || 'Stream error', 'error');
@@ -400,13 +455,19 @@ async function sendChatMessage() {
     // Non-streaming fallback
     const typingId = appendTypingIndicator();
     try {
-      const { data, latencyMs } = await api.sendChatMessage(state.sessionId, message, state.topK, docId);
+      const { data, latencyMs } = await api.sendChatMessage(state.sessionId, message, state.topK, docId, chatOptions);
       removeTypingIndicator(typingId);
 
       state.lastResponseData = data;
       appendMessageToStream('assistant', data.response, data.sources, latencyMs);
 
-      updateSourcesInspector(data.sources);
+      if (data.rewritten_query) {
+        showQueryRewriteBanner(message, data.rewritten_query);
+      } else {
+        hideQueryRewriteBanner();
+      }
+
+      updateSourcesInspector(data.sources, data.rewritten_query);
       updateBookingVisualizer(data.booking);
       updateRawJsonInspector(data);
     } catch (err) {
@@ -435,9 +496,12 @@ function appendMessageToStream(role, text, sources = [], latencyMs = null) {
     citationsHtml = `
       <div class="message-citations">
         ${sources.map((s, idx) => `
-          <div class="citation-chip" title="Score: ${s.score}">
-            <span>📄 ${escapeHtml(s.filename)} #Chunk ${s.chunk_index}</span>
-            <span class="score-badge">${(s.score * 100).toFixed(1)}%</span>
+          <div class="citation-chip" title="Vector Score: ${(s.score * 100).toFixed(1)}%${s.rerank_score !== null && s.rerank_score !== undefined ? `, Rerank: ${(s.rerank_score * 100).toFixed(1)}%` : ''}">
+            <span>📄 ${escapeHtml(s.filename)} #${s.chunk_index}</span>
+            <span class="score-badge">${(s.score * 100).toFixed(0)}%</span>
+            ${s.rerank_score !== null && s.rerank_score !== undefined ? `
+              <span class="score-badge" style="background-color: #312e81; color: #c7d2fe;">🎯 ${(s.rerank_score * 100).toFixed(0)}%</span>
+            ` : ''}
           </div>
         `).join('')}
       </div>
@@ -497,7 +561,7 @@ function removeTypingIndicator(id) {
   if (el) el.remove();
 }
 
-function updateSourcesInspector(sources) {
+function updateSourcesInspector(sources, rewrittenQuery = null) {
   const container = document.getElementById('deck-sources-list');
   const countBadge = document.getElementById('deck-sources-count');
   if (!container) return;
@@ -505,7 +569,7 @@ function updateSourcesInspector(sources) {
   if (!sources || sources.length === 0) {
     container.innerHTML = `
       <div style="color: var(--text-muted); font-size: 12px; text-align: center; padding: 24px 0;">
-        No document chunks retrieved for this turn.
+        No document chunks passed relevance threshold for this query.
       </div>
     `;
     if (countBadge) countBadge.textContent = '0';
@@ -522,13 +586,16 @@ function updateSourcesInspector(sources) {
           <span>${escapeHtml(s.filename)}</span>
         </div>
         <div class="source-meta">
-          <span class="score-badge">Similarity: ${(s.score * 100).toFixed(1)}%</span>
+          <span class="score-badge">Vector: ${(s.score * 100).toFixed(1)}%</span>
+          ${s.rerank_score !== null && s.rerank_score !== undefined ? `
+            <span class="score-badge" style="background-color: #312e81; color: #a5b4fc;">Rerank: ${(s.rerank_score * 100).toFixed(1)}%</span>
+          ` : ''}
         </div>
       </div>
       <div style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); display: flex; gap: 8px;">
         <span>Chunk #${s.chunk_index}</span>
-        <span>Doc ID: ${s.document_id.substring(0, 8)}...</span>
-        <span>Chunk ID: ${s.chunk_id.substring(0, 8)}...</span>
+        <span>Doc ID: ${s.document_id ? s.document_id.substring(0, 8) + '...' : '-'}</span>
+        <span>Chunk ID: ${s.chunk_id ? s.chunk_id.substring(0, 8) + '...' : '-'}</span>
       </div>
       <div class="source-snippet">${escapeHtml(s.text_snippet)}</div>
     </div>
