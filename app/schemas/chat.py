@@ -27,6 +27,20 @@ class ChatRequest(BaseModel):
         max_length=64,
         description="Optional document ID to scope retrieval to a specific document",
     )
+    enable_rewriting: Optional[bool] = Field(
+        None,
+        description="Optional toggle to enable or disable conversational query rewriting",
+    )
+    enable_reranking: Optional[bool] = Field(
+        None,
+        description="Optional toggle to enable or disable two-stage reranking",
+    )
+    score_threshold: Optional[float] = Field(
+        None,
+        ge=0.0,
+        le=1.0,
+        description="Optional minimum relevance score threshold (0.0 - 1.0)",
+    )
 
     @field_validator("session_id")
     @classmethod
@@ -53,6 +67,7 @@ class SourceCitation(BaseModel):
     filename: str
     chunk_index: int
     score: float
+    rerank_score: Optional[float] = None
     text_snippet: str
 
 
@@ -60,6 +75,7 @@ class ChatResponse(BaseModel):
     session_id: str
     response: str
     sources: List[SourceCitation] = []
+    rewritten_query: Optional[str] = None
     booking: Optional[Any] = None
 
 
