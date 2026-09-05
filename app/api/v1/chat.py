@@ -33,6 +33,8 @@ async def chat_message(
     sources: List[SourceCitation] = []
     answer: str = ""
 
+    rewritten_query: Optional[str] = None
+
     if booking_result.is_complete:
         try:
             saved_booking = await booking_service.save_booking(
@@ -63,14 +65,26 @@ async def chat_message(
             "missing_fields": booking_result.missing_fields,
         }
     else:
-        answer, retrieved_chunks = await rag_pipeline.generate_grounded_answer(
+        rag_res = await rag_pipeline.generate_grounded_answer(
             query=payload.message,
             vector_store=vector_store,
             conversation_history=history,
             limit=payload.top_k,
+            score_threshold=payload.score_threshold,
             filter_doc_id=payload.document_id,
+            enable_rewriting=payload.enable_rewriting,
+            enable_reranking=payload.enable_reranking,
             redis_client=redis_client,
         )
+        if len(rag_res) == 3:
+            answer, retrieved_chunks, search_query = rag_res
+        else:
+            answer, retrieved_chunks = rag_res
+            search_query = payload.message
+
+        if search_query != payload.message:
+            rewritten_query = search_query
+
         sources = [
             SourceCitation(
                 chunk_id=c.chunk_id,
@@ -78,6 +92,7 @@ async def chat_message(
                 filename=c.filename,
                 chunk_index=c.chunk_index,
                 score=round(c.score, 4),
+                rerank_score=round(c.rerank_score, 4) if c.rerank_score is not None else None,
                 text_snippet=c.text[:200] + ("..." if len(c.text) > 200 else ""),
             )
             for c in retrieved_chunks
@@ -94,6 +109,7 @@ async def chat_message(
         session_id=payload.session_id,
         response=answer,
         sources=sources,
+        rewritten_query=rewritten_query,
         booking=booking_payload,
     )
 
@@ -156,14 +172,25 @@ async def chat_message_stream(
             full_text_accum.append(answer)
 
         else:
-            stream_gen, retrieved_chunks = await rag_pipeline.stream_grounded_answer(
+            rag_stream_res = await rag_pipeline.stream_grounded_answer(
                 query=payload.message,
                 vector_store=vector_store,
                 conversation_history=history,
                 limit=payload.top_k,
+                score_threshold=payload.score_threshold,
                 filter_doc_id=payload.document_id,
+                enable_rewriting=payload.enable_rewriting,
+                enable_reranking=payload.enable_reranking,
                 redis_client=redis_client,
             )
+            if len(rag_stream_res) == 3:
+                stream_gen, retrieved_chunks, search_query = rag_stream_res
+            else:
+                stream_gen, retrieved_chunks = rag_stream_res
+                search_query = payload.message
+
+            if search_query and search_query != payload.message:
+                yield f"event: query_rewrite\ndata: {json.dumps({'original': payload.message, 'rewritten': search_query})}\n\n"
 
             citations = [
                 {
@@ -172,11 +199,12 @@ async def chat_message_stream(
                     "filename": c.filename,
                     "chunk_index": c.chunk_index,
                     "score": round(c.score, 4),
+                    "rerank_score": round(c.rerank_score, 4) if c.rerank_score is not None else None,
                     "text_snippet": c.text[:200] + ("..." if len(c.text) > 200 else ""),
                 }
                 for c in retrieved_chunks
             ]
-            yield f"event: sources\ndata: {json.dumps({'sources': citations})}\n\n"
+            yield f"event: sources\ndata: {json.dumps({'sources': citations, 'rewritten_query': search_query if search_query != payload.message else None})}\n\n"
 
             async for token in stream_gen:
                 full_text_accum.append(token)
